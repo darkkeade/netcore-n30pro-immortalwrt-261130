@@ -1,0 +1,5 @@
+.DS_Store
+*.log
+openwrt/
+immortalwrt/
+release_out/
