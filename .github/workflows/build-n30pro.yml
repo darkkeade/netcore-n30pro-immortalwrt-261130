@@ -1,6 +1,13 @@
 name: Build ImmortalWrt 25.12.2 for Netcore N30 Pro
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - "configs/**"
+      - "patches/**"
+      - ".github/workflows/**"
   workflow_dispatch:
     inputs:
       release_tag:
@@ -21,6 +28,8 @@ jobs:
       PATCH_FILE: patches/0001-mediatek-filogic-add-netcore-n30-pro.patch
       SEED_CONFIG: configs/n30pro-25.12.2.config
       MAX_UBI_BYTES: 120061952
+      LLVM_BPF_URL: https://downloads.immortalwrt.org/releases/25.12.2/targets/mediatek/filogic/llvm-bpf-21.1.6.Linux-x86_64.tar.zst
+      LLVM_BPF_SHA256: 58a8c1f3664892ca309d9888e8d551e8168916a9a83e1ada93e9914f9727f09b
 
     steps:
       - name: Checkout repository
@@ -65,6 +74,17 @@ jobs:
           git clone --depth=1 --branch "${{ env.IMMORTALWRT_TAG }}" \
             https://github.com/immortalwrt/immortalwrt.git immortalwrt
 
+      - name: Install official prebuilt llvm-bpf toolchain
+        run: |
+          curl -fSL --retry 3 "${{ env.LLVM_BPF_URL }}" -o /tmp/llvm-bpf.tar.zst
+          echo "${{ env.LLVM_BPF_SHA256 }}  /tmp/llvm-bpf.tar.zst" | sha256sum -c -
+          mkdir -p immortalwrt/llvm-bpf
+          tar --zstd -xf /tmp/llvm-bpf.tar.zst --strip-components=1 -C immortalwrt/llvm-bpf
+          rm -f /tmp/llvm-bpf.tar.zst
+          test -f immortalwrt/llvm-bpf/.llvm-version
+          test -x immortalwrt/llvm-bpf/bin/clang
+          echo "Prebuilt llvm-bpf version: $(cat immortalwrt/llvm-bpf/.llvm-version)"
+
       - name: Apply Netcore N30 Pro full-feature patch
         run: |
           cd immortalwrt
@@ -85,6 +105,7 @@ jobs:
           make defconfig
           required_syms=(
             CONFIG_TARGET_mediatek_filogic_DEVICE_netcore_n30-pro
+            CONFIG_USE_LLVM_PREBUILT
             CONFIG_PACKAGE_kmod-mt7915e
             CONFIG_PACKAGE_kmod-mt7981-firmware
             CONFIG_PACKAGE_mt7981-wo-firmware
@@ -132,7 +153,12 @@ jobs:
           if [ "$missing" -ne 0 ]; then
             exit 1
           fi
-          echo "All required config symbols verified (=y)."
+          if grep -qx "CONFIG_USE_LLVM_BUILD=y" .config || grep -qx "CONFIG_BPF_TOOLCHAIN_BUILD_LLVM=y" .config; then
+            echo "ERROR: Source-built LLVM BPF toolchain is unexpectedly enabled!"
+            grep -E "LLVM|BPF_TOOLCHAIN" .config || true
+            exit 1
+          fi
+          echo "All required config symbols verified (=y), prebuilt llvm-bpf active."
 
       - name: Download package sources
         run: |
